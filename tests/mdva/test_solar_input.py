@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 
 import pytest
 from PIL import Image
@@ -66,7 +67,10 @@ def test_reencoded_sealed_pixels_and_cross_workspace_access_are_rejected(context
     (frozen/'source-files.jsonl').write_text(json.dumps({'uri':row['uri'],'sha256':'different-encoding-sha'})+'\n')
     with pytest.raises(ValueError,match='重编码'):analyze(hub,out,params,spawn=False)
     assert not list(out.glob('solar-inputs/**/*'))
-    (frozen/'segmentation-ready.jsonl').write_text('')
+    manifest=frozen/'segmentation-ready.jsonl'
+    before=manifest.stat()
+    manifest.write_text('')
+    os.utime(manifest,ns=(before.st_atime_ns,before.st_mtime_ns))
     job=analyze(hub,out,params,spawn=False)
     other=Hub(tmp_path/'other/mdva.sqlite',out_dir=out)
     try:

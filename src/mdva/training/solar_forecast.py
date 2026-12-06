@@ -65,6 +65,8 @@ def evaluate(output, job, item, mask_path):
         values = features(np.array(im.convert("L")), np.array(mask) > 0)
     row = archive.get(item["sha256"])
     now = datetime.now(timezone.utc)
+    mode = "historical_replay"
+    inputs_available_by = None
     if row and datetime.fromisoformat(row["observed_utc"]) == start:
         values.update({key: row["features"][key] for key in XRS})
         xrs = row["xrs"]
@@ -76,6 +78,9 @@ def evaluate(output, job, item, mask_path):
             return {"state": "unavailable", "message": "GOES 有效分钟覆盖不足"}
         values.update(xrs["features"])
         source = "GOES 近实时观测 · " + received
+        mode = "recent_observation_trial"
+        # Both inputs have now been verified in this task. Earlier availability is unknown.
+        inputs_available_by = datetime.now(timezone.utc).isoformat()
     else:
         from .forecast_disk_xrs import series_for
 
@@ -107,7 +112,11 @@ def evaluate(output, job, item, mask_path):
         "state": "ready",
         "probability": float(1 / (1 + np.exp(-logit))),
         "observed_utc": observed,
+        "mode": mode,
+        "window_start_utc": start.isoformat(),
         "end_utc": (start + timedelta(hours=24)).isoformat(),
+        "inputs_available_by_utc": inputs_available_by,
+        "evaluated_utc": datetime.now(timezone.utc).isoformat(),
         "source": source,
         "satellite": xrs["satellite"],
         "cutoff_utc": xrs["cutoff_utc"],

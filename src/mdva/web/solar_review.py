@@ -97,7 +97,7 @@ def same_component(component, current):
     return not (current & neighborhood & ~component).any()
 
 
-def result_evidence(output, job, value, model_card, output_mask):
+def result_evidence(output, job, value, model_card, output_mask, *, observed_utc=None):
     """Carry archived physical evidence over only to an identical current region."""
     import numpy as np
     from PIL import Image
@@ -110,7 +110,7 @@ def result_evidence(output, job, value, model_card, output_mask):
         frame = next((r for r in reviewed if r['aia_display_sha256']==value['image_sha256']),None)
         if frame is None:
             return status('unregistered_image','本地图像档案中没有与这张原图完全相同的多通道观测记录。')
-        supplied = job['input_metadata'].get('observed_utc')
+        supplied = observed_utc or job.get('input_metadata',{}).get('observed_utc')
         if not supplied:
             return status('missing_time','找到相同原图；填写并核对观测时间后才能关联多图证据。')
         delta = datetime.fromisoformat(supplied) - datetime.fromisoformat(frame['time_utc'])

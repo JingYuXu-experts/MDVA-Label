@@ -8,7 +8,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 const views = {
   monitor: () => import('@/views/MonitorView.vue'),
   solar: () => import('@/views/SolarView.vue'),
-  recognize: () => import('@/views/RecognizeView.vue'),
+  recognize: () => import('@/views/RecognitionWorkspace.vue'),
   console: () => import('@/views/ConsoleView.vue'),
   annotate: () => import('@/views/AnnotateView.vue'),
   clean: () => import('@/views/CleanView.vue'),

@@ -1,5 +1,6 @@
 """Registered JSOC hourly LOS source for local research audits, not public URL proxy."""
 from datetime import datetime
+import re
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -21,6 +22,50 @@ class HmiRedirect(HTTPRedirectHandler):
                 or not target.path.startswith('/data/hmi/fits/')):
             raise ValueError('HMI资料发生未登记跳转')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+
+def inspect_hourly_header(nominal):
+    url,filename = source_url(nominal)
+    try:
+        with build_opener(HmiRedirect()).open(Request(url,method='HEAD',headers={'User-Agent':'MDVA local research'}),timeout=12) as response:
+            mime = response.headers.get_content_type()
+            return {'state':'fits_http_available' if mime in ('application/fits','image/fits') and response.status==200 else 'unverified_response',
+                    'url':url,'filename':filename,'http_status':response.status,'content_type':mime,
+                    'content_length':response.headers.get('Content-Length')}
+    except (OSError,ValueError) as exc:
+        code = getattr(exc,'code',None)
+        if code is not None:
+            return {'state':'not_found' if code==404 else 'unavailable','url':url,'http_status':code}
+        return {'state':'unavailable','url':url,'error':str(exc)}
+
+
+class _ExactRecordURL(HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        raise ValueError('JSOC登记的观测记录发生跳转')
+
+
+def fetch_native_record(query):
+    if not query or any(char in query for char in '#\r\n'):
+        raise ValueError('无效的JSOC记录查询')
+    url = 'http://jsoc.stanford.edu/cgi-bin/ajax/jsoc_info?'+query
+    with build_opener(_ExactRecordURL()).open(Request(url),timeout=15) as response:
+        raw = response.read(65537)
+    if len(raw)>65536:
+        raise ValueError('JSOC元数据长度异常')
+    return raw
+
+
+def fetch_native_magnetogram(url):
+    if not re.fullmatch(r'https://jsoc1\.stanford\.edu/SUM[0-9]+/D[0-9]+/S[0-9]+/magnetogram\.fits',url):
+        raise ValueError('未登记的原生磁图地址')
+    with build_opener(_ExactRecordURL()).open(Request(url),timeout=30) as response:
+        if response.headers.get_content_type() not in ('application/fits','image/fits'):
+            raise ValueError('响应不是HMI FITS')
+        length = response.headers.get('Content-Length')
+        raw = response.read(32*1024*1024+1)
+    if len(raw)>32*1024*1024 or not raw.startswith(b'SIMPLE  ') or (length and len(raw)!=int(length)):
+        raise ValueError('全分辨率来源有不完整的FITS响应')
+    return raw
 
 
 def download_hmi_hourly(nominal_tai):

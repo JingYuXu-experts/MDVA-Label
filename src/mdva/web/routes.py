@@ -479,7 +479,7 @@ def _project(cx):
 def _project_sources(cx):
     from .solar_projects import existing_images
     return existing_images(cx.hub,cx.p.need('project'),cx.p.text('search'),cx.p.int_('page',1),
-                           refresh=cx.p.flag('refresh'),ids_only=cx.p.flag('ids_only'))
+                           refresh=cx.p.flag('refresh'),ids_only=cx.p.flag('ids_only'),kind=cx.p.text('kind'))
 
 
 @route('GET','/solar/project/source-thumbnail','预览当前项目尚未导入的照片')
@@ -550,11 +550,14 @@ def _project_regions(cx):
     import numpy as np
     from PIL import Image as PILImage
     from .solar_products import regions
-    from .solar_models import asset
+    from .solar_models import asset, result
     idx=cx.p.int_('index')
-    raw,_=asset(cx.hub,cx.hub.out_dir,cx.p.need('id'),f'image-{idx:06d}/candidate-mask.png')
+    identifier=cx.p.need('id')
+    value=result(cx.hub,cx.hub.out_dir,identifier,idx)
+    raw,_=asset(cx.hub,cx.hub.out_dir,identifier,value['mask_id'])
     with PILImage.open(io.BytesIO(raw)) as image:
-        return {'regions':regions(np.array(image))}
+        return {'regions':regions(np.array(image)),'model':value['model'],
+                'self_check':value.get('self_check'),'physical_review':value.get('physical_review')}
 
 
 @route('GET','/solar/models','本地AR/CH研究候选模型、输入条件及独立测试状态')
@@ -1176,6 +1179,18 @@ def call(workspaces: Workspaces, method: str, path: str,
         try:
             output = workspaces.out_dir or workspaces.root.parent/'out'
             training_params = Params(query)
+            review_prefix='/api/training/reference-review/'
+            if clean.startswith(review_prefix):
+                from .training import reference_review_asset
+                raw,mime=reference_review_asset(output,clean[len(review_prefix):])
+                images = "'self' data:" if clean.startswith(review_prefix+'physical-growth/') else "'self'"
+                return Response(200,data=raw,content_type=mime,headers={'X-Content-Type-Options':'nosniff',
+                    'Content-Security-Policy':f"default-src 'none'; img-src {images}; style-src 'unsafe-inline'; script-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'",
+                    'Cache-Control':'no-store'})
+            if clean == '/api/training/fragment-image':
+                from .training import fragment_image
+                return Response(200,data=fragment_image(output,training_params.text('id',''),training_params.text('collection','joins')),
+                                content_type='image/png',headers={'X-Content-Type-Options':'nosniff'})
             if clean.startswith('/api/training/diagnostics'):
                 from . import diagnostics
                 report_id = training_params.text('report')

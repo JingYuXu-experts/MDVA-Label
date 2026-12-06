@@ -4,9 +4,12 @@ import { Check, Image as ImageIcon, Search } from 'lucide-vue-next'
 import { buildQuery, get } from '@/api/client'
 import MDialog from '@/components/ui/MDialog.vue'
 
+import { photoKinds } from './projectTypes'
+
 interface SourcePhoto { id: string; name: string }
 const props = defineProps<{ open: boolean; project: string }>()
 const emit = defineEmits<{ close: []; import: [ids: string[]] }>()
+const kind = ref('')
 const search = ref('')
 const appliedSearch = ref('')
 const photos = ref<SourcePhoto[]>([])
@@ -31,7 +34,7 @@ async function browse(nextPage: number, refresh = false) {
   error.value = ''
   try {
     const data = await get<{ images: SourcePhoto[]; total: number }>('/solar/project/sources', {
-      project: props.project, page: nextPage, search: appliedSearch.value, refresh,
+      project: props.project, page: nextPage, kind: kind.value, search: appliedSearch.value, refresh,
     })
     if (version !== generation) return
     page.value = nextPage
@@ -48,6 +51,11 @@ async function browse(nextPage: number, refresh = false) {
 function searchPhotos() {
   appliedSearch.value = search.value.trim()
   void browse(1)
+}
+
+function changeKind() {
+  selected.value.clear()
+  searchPhotos()
 }
 
 function toggle(id: string, event: MouseEvent) {
@@ -79,7 +87,7 @@ async function selectMatches() {
   error.value = ''
   try {
     const { ids } = await get<{ ids: string[] }>('/solar/project/sources', {
-      project: props.project, search: appliedSearch.value, ids_only: true,
+      project: props.project, kind: kind.value, search: appliedSearch.value, ids_only: true,
     })
     if (version === generation) selected.value = new Set([...selected.value, ...ids])
   } catch (e) {
@@ -92,6 +100,7 @@ async function selectMatches() {
 watch(() => [props.open, props.project] as const, ([open]) => {
   generation++
   if (!open) return
+  kind.value = ''
   search.value = ''
   appliedSearch.value = ''
   photos.value = []
@@ -106,6 +115,10 @@ watch(() => [props.open, props.project] as const, ([open]) => {
 <template>
   <MDialog :open="open" title="从项目选取照片" :width="800" @close="emit('close')">
     <form class="search" @submit.prevent="searchPhotos">
+      <select v-model="kind" aria-label="来源照片类型" :disabled="selecting" @change="changeKind">
+        <option value="">全部类型</option>
+        <option v-for="(label, code) in photoKinds" :key="code" :value="code">{{ label }}</option>
+      </select>
       <label><Search :size="17" /><input v-model="search" type="search" placeholder="按文件名筛选" aria-label="筛选已有照片"></label>
       <button type="submit" :disabled="loading || selecting">搜索</button>
     </form>
@@ -113,7 +126,7 @@ watch(() => [props.open, props.project] as const, ([open]) => {
       <span>{{ total.toLocaleString() }} 张照片 · 已选 {{ selected.size.toLocaleString() }} 张</span>
       <div>
         <button :disabled="loading || selecting || !photos.length" @click="togglePage">{{ allOnPage ? '取消本页选择' : '全选本页' }}</button>
-        <button v-if="total > pageSize" :disabled="loading || selecting" @click="selectMatches">{{ appliedSearch ? '全选搜索结果' : '全选全部照片' }}</button>
+        <button v-if="total > pageSize" :disabled="loading || selecting" @click="selectMatches">{{ kind ? '全选筛选结果' : appliedSearch ? '全选搜索结果' : '全选全部照片' }}</button>
         <button :disabled="!selected.size || selecting" @click="selected.clear()">清除</button>
       </div>
     </div>

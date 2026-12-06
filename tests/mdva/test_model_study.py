@@ -1,5 +1,26 @@
-from mdva.web.model_study import summary
+from mdva.web.model_study import ar_research_summary, summary
 from mdva.training.durable import atomic_json
+import hashlib
+
+import pytest
+
+from mdva.web.training import fragment_image
+
+
+def test_fragment_case_only_serves_registered_unchanged_image(tmp_path):
+    folder = tmp_path/'recognition-improvement-20261118/ar-local-fragment-review-01'
+    image = folder/'images/001.png'
+    image.parent.mkdir(parents=True)
+    image.write_bytes(b'example')
+    atomic_json(folder/'cases.json',[{'asset':'images/001.png','asset_sha256':hashlib.sha256(b'example').hexdigest()}])
+    assert fragment_image(tmp_path,'001')==b'example'
+    with pytest.raises(ValueError):
+        fragment_image(tmp_path,'../001')
+    with pytest.raises(FileNotFoundError):
+        fragment_image(tmp_path,'002')
+    image.write_bytes(b'changed')
+    with pytest.raises(ValueError):
+        fragment_image(tmp_path,'001')
 
 
 def test_study_separates_training_probe_from_validation_and_old_counts(tmp_path):
@@ -50,3 +71,21 @@ def test_paired_contrast_progress_reports_saved_checkpoints_across_arms(tmp_path
     assert checkpoint['active_run'] == 'contrast'
     assert checkpoint['status']['state'] == 'needs_verification'
     assert checkpoint['status']['completed_epoch'] == 1
+
+
+def test_ar_center_reports_completed_metrics_but_rechecks_unowned_training(tmp_path):
+    root = tmp_path/'recognition-improvement-20261118'
+    grouped = root/'ar-grouped-data-01'
+    arms = ['25', '50', '100']
+    atomic_json(grouped/'training-protocol.json', {'arm_order':arms,'epochs':4,'updates_per_epoch':40})
+    atomic_json(grouped/'cohorts.json', {'split':'train','summary':{arm:{'images':int(arm)} for arm in arms}})
+    focus = root/'ar-instance-center-pilot-01'
+    atomic_json(focus/'progress.json', {'state':'training','epoch':4})
+    assert ar_research_summary(tmp_path)['instance_center']['status']['state'] == 'needs_verification'
+    atomic_json(focus/'progress.json', {'state':'completed'})
+    atomic_json(focus/'summary.json', {'passes_gate':False})
+    atomic_json(root/'ar-instance-center-review-01/summary.json', {'groups':{'no_pixel_overlap':{'references':24}}})
+    report = ar_research_summary(tmp_path)['instance_center']
+    assert report['status']['state'] == 'completed'
+    assert report['result']['passes_gate'] is False
+    assert report['missed_geometry']['references'] == 24

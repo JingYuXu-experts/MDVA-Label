@@ -8,7 +8,7 @@ import SolarReviewEvidence from '@/components/solar/SolarReviewEvidence.vue'
 interface Model {id:string;category:string;condition:string;input:string;available:boolean;reason:string}
 interface Job {id:string;model_id:string;state:string;completed:number;total:number;message?:string;error?:string;input_kind?:string;input_metadata?:{filename:string;width:number;height:number;observed_utc:string|null};results:{index:number;state:string;error?:string}[]}
 interface ReviewedRegion {id:string;bbox_xyxy:[number,number,number,number];ratios:Record<string,number>;dominant_polarity:string;dominant_share:number;significant_share:number;neighbors:{offset_hours:number;state:string;channels:{channel:string;url:string|null}[]}[]}
-interface Result {width:number;height:number;foreground_pixels:number;overlay_id:string;annotations:unknown[];skipped:{reason:string}[];self_check?:{state:string;reason_codes:string[];unstable_primary_count:number;unstable_repeat_count:number};physical_review?:{state:string;message:string;cases:ReviewedRegion[]}}
+interface Result {automatic_evidence?:{coverage:string;regions:{component_id:number;status:string;hourly?:Record<string,{signed_correlation?:number|null}>;concentration?:{ratio?:number|null;control_count?:number};prior_srs?:{number:number}[]}[]};width:number;height:number;foreground_pixels:number;overlay_id:string;annotations:unknown[];skipped:{reason:string}[];self_check?:{state:string;reason_codes:string[];unstable_primary_count:number;unstable_repeat_count:number};physical_review?:{state:string;message:string;cases:ReviewedRegion[]}}
 const ctx=useCtxStore(),route=useRoute(),router=useRouter()
 const models=ref<Model[]>([]),modelId=ref('AR-A0-s42'),confirmed=ref(false)
 const file=ref<File>(),observed=ref(''),busy=ref(false),error=ref(''),requestId=ref('')
@@ -150,12 +150,16 @@ onBeforeUnmount(()=>{generation++;clearInterval(timer);revoke()})
           <p>模型前景覆盖图像 {{(100*result.foreground_pixels/(result.width*result.height)).toFixed(2)}}%；这表示像素覆盖，不是事件概率或太阳表面物理面积。</p>
           <p v-if="!result.foreground_pixels">未检出候选范围，不能据此认定没有目标。</p>
           <details v-if="result.self_check" :open="result.self_check.state==='needs_review'">
-            <summary>识别自检 · {{result.self_check.state==='needs_review'?'建议复核':'亮度扰动下较稳定'}}</summary>
+            <summary>自动自检 · {{result.self_check.state==='needs_review'?'结果不确定':result.self_check.state==='consistent_candidate'?'亮度扰动下较稳定':'缺少自检资料'}}</summary>
             <p v-if="result.self_check.reason_codes.length">{{result.self_check.reason_codes.map(code=>checkReasons[code]||'请核对范围').join('、')}}。</p>
             <p v-if="result.self_check.unstable_primary_count||result.self_check.unstable_repeat_count">{{result.self_check.unstable_primary_count}} 处原候选和 {{result.self_check.unstable_repeat_count}} 处扰动后候选发生明显变化。</p>
             <p>自检比较同一图像在小幅调整亮度前后的识别范围。是否漏检或误检仍需对照观测。</p>
           </details>
-          <button :disabled="downloading" @click="download">{{downloading?'正在整理…':'下载自动标注（掩膜 / COCO / 区域数据）'}}</button>
+          <details v-if="result.automatic_evidence" open><summary>自动观测核验</summary><p v-if="result.automatic_evidence.coverage==='no_matching_image'">当前图像缺少可匹配的观测档案，活动区归属未知。</p><div v-for="v in result.automatic_evidence.regions" :key="v.component_id">
+              <b>候选 {{v.component_id}} · {{v.status}}</b>
+              <p v-if="v.hourly?.['-1']?.signed_correlation!=null || v.hourly?.['1']?.signed_correlation!=null">磁场相关系数 · 前一小时 {{v.hourly?.['-1']?.signed_correlation?.toFixed(2) ?? '缺测'}}，后一小时 {{v.hourly?.['1']?.signed_correlation?.toFixed(2) ?? '缺测'}}</p>
+              <p v-if="v.concentration?.ratio!=null">磁场强度为同一日面半径 {{v.concentration.control_count}} 个对照区域中位数的 {{v.concentration.ratio.toFixed(2)}} 倍。</p><p v-if="v.prior_srs?.length">此前通报中的邻近编号（后四位） {{v.prior_srs.map(n=>String(n.number).padStart(4,'0')).join('、')}}</p>
+            </div></details><button :disabled="downloading" @click="download">{{downloading?'正在整理…':'下载自动标注（掩膜 / COCO / 区域数据）'}}</button>
           <details v-if="result.skipped.length"><summary>轮廓转换说明（完整掩膜已保留）</summary><p v-for="(item,i) in result.skipped" :key="i">{{item.reason}}</p></details>
         </div>
         <section v-if="result?.physical_review" class="physical-review" aria-label="当前图片的多图复核">

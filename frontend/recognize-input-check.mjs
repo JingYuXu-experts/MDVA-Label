@@ -13,7 +13,7 @@ const page=await browser.newPage({viewport:{width:1500,height:1100},acceptDownlo
 page.on('pageerror',e=>errors.push(e.message))
 try{
  for(const entry of fixture.datasets){
-  await page.goto(base+'/recognize?'+new URLSearchParams({ws:workspace}))
+  await page.goto(base+'/recognize?'+new URLSearchParams({ws:workspace,mode:"single"}))
   await page.getByRole('heading',{name:'图片自动识别',exact:true}).waitFor()
   await page.getByLabel('识别任务',{exact:true}).selectOption(entry.category==='AR'?'AR-A0-s42':'CH-C2-s2026')
   const filename=path.resolve('../datas of importance/Situation Awareness Dataset',entry.uris[0].slice('@ssafd/'.length))

@@ -206,16 +206,51 @@ def result(hub,output,identifier,index,*,include_review=True):
     if digest(path)!=row['result_sha256']:raise ValueError('候选记录已变化')
     value=read(path)
     if value['image_sha256']!=item['sha256']:raise ValueError('候选原图身份不符')
-    if include_review and job.get('input_kind')=='uploaded_image' and job['model_id']=='CH-C2-s2026':
+    if include_review and job['model_id']=='CH-C2-s2026' and (
+            job.get('input_kind')=='uploaded_image' or item.get('photo_id')):
         from .solar_review import result_evidence
         card=Path(job['package'])/'model.json'
         mask=path.with_name('candidate-mask.png')
         def read_mask():
             if not mask.resolve().is_relative_to(folder.resolve()):raise ValueError('候选掩膜路径越界')
             return mask.read_bytes()
-        value['physical_review']=result_evidence(output,job,value,card,read_mask)
+        value['physical_review']=result_evidence(output,job,value,card,read_mask,
+                                                 observed_utc=item.get('observed_utc'))
+    if include_review and job['model_id']=='AR-A0-s42':
+        value['automatic_evidence']=automatic_ar_evidence(output,value,path.with_name('candidate-mask.png'),row)
     return {k:v for k,v in value.items() if k!='image'} | {'uri':item['uri'],'index':index,
         'overlay_id':f'image-{index:06d}/candidate-overlay.png','mask_id':f'image-{index:06d}/candidate-mask.png'}
+
+
+def automatic_ar_evidence(output,value,mask_path,row):
+    from io import BytesIO
+    import numpy as np
+    from PIL import Image
+    from scipy.ndimage import label
+    catalog=Path(output)/'recognition-improvement-20261118/ar-physical-growth-20261203-v2/automatic.json'
+    entries=read(catalog).get('cases',[]) if catalog.is_file() else []
+    matching={entry['footprint_sha256']:entry for entry in entries
+              if entry.get('image_sha256')==value['image_sha256'] and 'footprint_sha256' in entry}
+    result={'state':'completed','coverage':'no_matching_image','regions':[]}
+    if not matching:
+        return result
+    raw=mask_path.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=row['asset_hashes']['candidate-mask.png']:
+        raise ValueError('自动核验时发现掩膜指纹变化')
+    with Image.open(BytesIO(raw)) as image:
+        labels,count=label(np.asarray(image)>0,structure=np.ones((3,3)))
+    result['coverage']='image_matched'
+    for i in range(1,count+1):
+        fingerprint=hashlib.sha256(np.packbits(labels==i).tobytes()).hexdigest()
+        entry=matching.get(fingerprint)
+        if entry and entry['shape']==list(labels.shape):
+            result['regions'].append({'component_id':i,'status':entry['status'],
+                                      'hourly':entry['hourly'],'prior_day':entry['prior_day'],'prior_srs':entry['prior_srs'],
+                                      'concentration':entry.get('concentration',{}),
+                                      'bulletin_source':entry.get('bulletin_source',{})})
+        else:
+            result['regions'].append({'component_id':i,'status':'证据不足'})
+    return result
 
 
 def asset(hub,output,identifier,asset_id):
@@ -283,6 +318,8 @@ def annotations_archive(hub,output,identifier):
                     'self_check':value.get('self_check',{'state':'unavailable','reason':'此结果生成时尚未执行自检'})})
                 if 'physical_review' in value:
                     manifest['images'][-1]['physical_review']=value['physical_review']
+                if 'automatic_evidence' in value:
+                    manifest['images'][-1]['automatic_evidence']=value['automatic_evidence']
                 coco['images'].append({'id':image_id,'file_name':image_name,
                     'width':value['width'],'height':value['height']})
                 for region in components:

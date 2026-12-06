@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>活动区标注试用</title>
+<style>
+:root{font:16px/1.55 system-ui;color:#1e3240;background:#eef3f6}*{box-sizing:border-box}body{margin:auto;max-width:1320px;padding:20px}
+header,.controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}header{justify-content:space-between}h1,h2{margin:.3em 0}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,320px);gap:16px}section,aside{background:#fff;border:1px solid #c5d6e1;border-radius:9px;padding:14px}
+button,input,select{font:inherit;border:1px solid #8ba4b4;background:white;color:inherit;border-radius:5px;padding:6px 10px;max-width:100%}button{cursor:pointer}
+button:disabled{opacity:.5;cursor:default}button.primary{color:white;background:#176a70;border-color:#176a70}label{display:inline-flex;align-items:center;gap:6px}
+#viewport{background:#142b36;overflow:auto;width:100%;max-height:75vh;display:grid;place-items:start center}canvas{display:block;width:100%;height:auto;touch-action:none;cursor:crosshair;image-rendering:pixelated}
+#message{min-height:1.5em}#task{margin-top:8px}#status{font-variant-numeric:tabular-nums}#tools{margin-bottom:8px}
+.note{color:#455d6c}p{margin:.6rem 0}[hidden]{display:none!important}
+@media(max-width:780px){body{padding:10px}main{grid-template-columns:minmax(0,1fr)}button{min-height:39px}}
+</style>
+<header>
+  <div><h1>活动区标注试用</h1><p class="note" id="progress"></p></div>
+  <button id="export" type="button" disabled>下载已保存记录</button>
+</header>
+<main>
+  <section aria-label="磁图标注">
+    <div id="tools" class="controls" hidden>
+      <label>工具 <select id="tool"><option value="draw">画笔</option><option value="erase">橡皮</option></select></label>
+      <label>笔尖 <select id="size"><option value="2">2 像素</option><option value="6" selected>6 像素</option><option value="12">12 像素</option><option value="24">24 像素</option></select></label>
+      <label>缩放 <select id="zoom"><option value="1">全图</option><option value="2">2 倍</option><option value="4">4 倍</option></select></label>
+      <button type="button" id="undo" disabled>撤销</button><label><input type="checkbox" id="overlay" checked>显示标注</label>
+    </div>
+    <div id="viewport"><canvas id="canvas" width="1024" height="1024" aria-label="太阳磁图。拖动画笔标注，使用橡皮移除涂色"></canvas></div>
+  </section>
+  <aside>
+    <label>试用编号 <input id="operator" maxlength="80" autocomplete="off" placeholder="请输入你的试用编号"></label>
+    <h2 id="task"></h2><p id="status" role="status"></p>
+    <button type="button" id="start" class="primary">开始计时并打开磁图</button>
+    <button type="button" id="save" class="primary" hidden>保存、核对并结束计时</button>
+    <label id="emptyControl" hidden><input id="empty" type="checkbox">我确认本图结果为空</label>
+    <p id="message" role="status" aria-live="polite"></p>
+    <p class="note">按登记顺序完成。纯人工从空图画起，候选修订从冻结模型掩膜画起。两种方式使用相同的工具，磁图在计时开始后打开。</p>
+    <p class="note">已完成的任务保存在此浏览器。休息前请先结束当前任务。下载记录包含实际耗时和最终掩膜。</p>
+  </aside>
+</main>
+<script id="inventory" type="application/json">/* INVENTORY */</script>
+<script>
+'use strict';
+const catalog = JSON.parse(document.getElementById('inventory').textContent);
+const el = id => document.getElementById(id);
+const S = 1024;
+const cases = new Map(catalog.cases.map(row => [row.id,row]));
+const key = 'mdva-ar-trial-' + catalog.catalog_sha256;
+const canvas = el('canvas'), ctx = canvas.getContext('2d');
+const layer = document.createElement('canvas');
+layer.width = layer.height = S;
+const layerCtx = layer.getContext('2d',{willReadFrequently:true});
+const mask = new Uint8Array(S*S);
+const overlay = layerCtx.createImageData(S,S);
+const undo = [];
+let trial, active = null, photo = null, drawing = null, raf = 0;
+try { trial = JSON.parse(localStorage.getItem(key)) || {operator:'',tasks:[]}; }
+catch { trial = {operator:'',tasks:[]}; }
+const isCompatible = row => typeof row?.id==='string' && Array.isArray(row.mask_runs) && (
+  typeof row.seconds==='number' && Number.isFinite(row.seconds) && row.seconds>0);
+const valid = Array.isArray(trial.tasks) && trial.tasks.length<=catalog.sequence.length &&
+  trial.tasks.every((r,i)=>isCompatible(r) && r.id===catalog.sequence[i][0] && r.method===catalog.sequence[i][1]);
+if (!valid) trial={operator:'',tasks:[]};
+
+function paint() {
+  ctx.fillStyle='#142b36';ctx.fillRect(0,0,S,S);
+  if(!photo)return;
+  ctx.drawImage(photo,0,0);
+  if(!el('overlay').checked)return;
+  for(let i=0;i<mask.length;i++){
+    const k=i*4;
+    overlay.data[k]=53;overlay.data[k+1]=221;overlay.data[k+2]=153;
+    overlay.data[k+3]=mask[i] ? 130 : 0;
+  }
+  layerCtx.putImageData(overlay,0,0);
+  ctx.drawImage(layer,0,0);
+}
+function repaint(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;paint()});}
+function show() {
+  const done=trial.tasks.length;
+  const next=catalog.sequence[done];
+  el('progress').textContent=`已保存 ${done}／60 个操作 · ${Math.max(0,done-30)}／30 张完成两种方式`;
+  el('task').textContent=next ? `第 ${done+1} 项 · ${next[1]==='manual'?'纯人工':'候选修订'}` : '已完成全部操作';
+  el('operator').disabled=Boolean(done || active);
+  el('start').hidden=Boolean(!next || active);
+  el('save').hidden=!active?.ready;
+  el('tools').hidden=!active?.ready;
+  el('emptyControl').hidden=!active?.ready;
+  el('export').disabled=!done || Boolean(active);
+}
+el('operator').value=trial.operator;
+
+function readImage(url) {
+  const image = new Image();
+  image.src=url;
+  return image.decode().then(()=>{
+    if(image.naturalWidth!==S || image.naturalHeight!==S)throw Error('图片尺寸与试用清单不符');
+    return image;
+  });
+}
+el('start').onclick=async()=>{
+  if(active)return;
+  const identity=el('operator').value.trim();
+  if(identity.length<2){el('message').textContent='请先填写至少两个字的试用编号';return;}
+  const [id,method]=catalog.sequence[trial.tasks.length];
+  const item=cases.get(id);
+  active={item,method,started:performance.now(),ready:false};
+  trial.operator=identity;
+  el('message').textContent='正在读取磁图';
+  el('empty').checked=false; el('overlay').checked=true;
+  el('zoom').value='1';canvas.style.width='100%';
+  mask.fill(0);undo.length=0;el('undo').disabled=true;show();
+  try {
+    const raw = await readImage(item.image);
+    if(method==='assisted'){
+      layerCtx.clearRect(0,0,S,S);
+      layerCtx.drawImage(await readImage(item.candidate),0,0);
+      const prediction=layerCtx.getImageData(0,0,S,S).data;
+      for(let i=0;i<mask.length;i++)mask[i]=prediction[i*4]>127;
+    }
+    photo=raw;active.ready=true;
+    el('message').textContent='操作完成后保存结果';
+  } catch (e) {
+    el('message').textContent=String(e);
+    active=null;photo=null;
+  }
+  show();repaint();
+};
+
+function disk(x,y) {
+  const radius=Math.max(1,Number(el('size').value));
+  const value=el('tool').value==='draw' ? 1 : 0;
+  for(let py=Math.max(0,y-radius);py<=Math.min(S-1,y+radius);py++){
+    const half=Math.floor(Math.sqrt(radius**2-(py-y)**2));
+    mask.fill(value,py*S+Math.max(0,x-half),py*S+Math.min(S,x+half+1));
+  }
+}
+function coords(e) {
+  const rect=canvas.getBoundingClientRect();
+  return [Math.round((e.clientX-rect.left)*S/rect.width),Math.round((e.clientY-rect.top)*S/rect.height)]
+    .map(x=>Math.max(0,Math.min(S-1,x)));
+}
+canvas.onpointerdown=e=>{
+  if(!active?.ready || drawing || (e.pointerType==='mouse'&&e.button!==0))return;
+  canvas.setPointerCapture(e.pointerId);undo.push(mask.slice());if(undo.length>16)undo.shift();
+  el('undo').disabled=false;const [x,y]=coords(e);
+  drawing={id:e.pointerId,x,y};disk(x,y);repaint();
+};
+canvas.onpointermove=e=>{
+  if(drawing?.id!==e.pointerId)return;
+  const [x,y]=coords(e);
+  const dx=x-drawing.x,dy=y-drawing.y,steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/2));
+  for(let i=1;i<=steps;i++)disk(Math.round(drawing.x+dx*i/steps),Math.round(drawing.y+dy*i/steps));
+  drawing={id:e.pointerId,x,y};repaint();
+};
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{if(drawing?.id===e.pointerId)drawing=null;};
+el('zoom').onchange=()=>{canvas.style.width=(100*Number(el('zoom').value))+'%';};
+el('overlay').onchange=repaint;
+el('undo').onclick=()=>{if(undo.length){mask.set(undo.pop());repaint();}el('undo').disabled=!undo.length;};
+function encode() {
+  const runs=[];
+  for(let i=0;i<mask.length;){
+    if(!mask[i]){i++;continue;}
+    const start=i;while(i<mask.length&&mask[i])i++;
+    runs.push(start,i-start);
+  }
+  return runs;
+}
+el('save').onclick=()=>{
+  if(!active?.ready || drawing)return;
+  const runs=encode();
+  if(!runs.length&&!el('empty').checked){el('message').textContent='请确认空标注后再保存';return;}
+  const {item,method,started}=active;
+  const result={id:item.id,method,image_sha256:item.image_sha256,
+    candidate_sha256:method==='assisted'?item.candidate_sha256:null,
+    empty_confirmed:!runs.length,mask_runs:runs,seconds:Math.max(.001,(performance.now()-started)/1000)};
+  const next={...trial,tasks:[...trial.tasks,result]};
+  const previous=JSON.stringify(trial);
+  try{
+    localStorage.setItem(key,JSON.stringify(next));
+    const check=JSON.parse(localStorage.getItem(key));
+    if(JSON.stringify(check.tasks.at(-1).mask_runs)!==JSON.stringify(runs))throw Error('掩膜回读不符');
+    result.seconds=Math.max(.001,(performance.now()-started)/1000);
+    localStorage.setItem(key,JSON.stringify(next));
+  }catch(e){
+    try{localStorage.setItem(key,previous);}catch{/* Existing records may be read-only. */}
+    el('message').textContent='未能保存，当前操作仍在计时。'+String(e);return;
+  }
+  trial=next;active=null;photo=null;
+  el('message').textContent='当前操作已保存，下一项尚未开始计时';
+  show();repaint();
+};
+el('export').onclick=()=>{
+  const contents=JSON.stringify({...trial,schema:'mdva-ar-trial-v1',catalog_sha256:catalog.catalog_sha256});
+  const url=URL.createObjectURL(new Blob([contents],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='AR标注试用记录.json';a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+window.addEventListener('beforeunload',e=>{if(active){e.preventDefault();e.returnValue='';}});
+setInterval(()=>{el('status').textContent=active?`本次已用 ${Math.floor((performance.now()-active.started)/1000)} 秒`:'';},250);
+show();paint();
+</script></html>

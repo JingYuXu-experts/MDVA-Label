@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import hashlib
 from pathlib import Path
 import re
 
@@ -25,6 +26,158 @@ def files(root, *, output=None):
     folder = experiment_folder(root, output)
     return {'files': [{key: value for key, value in row.items() if key != 'path'}
                       for row in artifact_paths(folder).values()]}
+
+
+def fragment_image(output, identifier, collection='joins'):
+    if not re.fullmatch(r'[0-9]{3}',identifier):
+        raise ValueError('无效案例编号')
+    catalogs = {'joins':'ar-local-fragment-review-01','acceptance':'ar-fragment-examples-01',
+                'grouping':'ar-island-pairing-review-01'}
+    if collection not in catalogs:
+        raise ValueError('未知案例图册')
+    folder = Path(output)/'recognition-improvement-20261118'/catalogs[collection]
+    name = f'images/{identifier}.png'
+    case = next((r for r in read(folder/'cases.json',[]) if r['asset']==name),None)
+    if case is None:
+        raise FileNotFoundError('未收录该案例')
+    path = (folder/name).resolve()
+    if not path.is_relative_to(folder.resolve()):
+        raise ValueError('案例文件不在报告目录内')
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=case['asset_sha256']:
+        raise ValueError('案例图片与记录不一致')
+    return raw
+
+
+def reference_review_asset(output, filename):
+    root=Path(output)/'recognition-improvement-20261118'
+    packet=root/'ar-reference-review-packet-01'
+    prefix,_,rest=filename.partition('/')
+    collections={'fresh':'ar-fresh-weak-campaign-01','compact':'ar-fresh-compact-cores-01'}
+    extra_packet=prefix in collections
+    if extra_packet:
+        packet=root/collections[prefix]
+        filename=rest
+    if prefix=='physical-growth' and rest in ('index.html','review.html'):
+        packet=root/'ar-physical-growth-20261203-v2'
+        path=packet/rest
+        checksum=read(packet/'report.json',{}).get('assets',{}).get(rest)
+        mime='text/html; charset=utf-8'
+    elif prefix in ('split-review','sharp-neighbor'):
+        directory, document = {
+            'split-review': ('ar-supported-instance-split-01','活动区拆分对照.html'),
+            'sharp-neighbor': ('ar-sharp-neighbor-joins-01','活动区补充归组对照.html'),
+        }[prefix]
+        packet=root/directory
+        receipt=read(packet/'examples-receipt.json',{})
+        if rest=='index.html':
+            path=packet/document
+            checksum=receipt.get('html_sha256')
+            mime='text/html; charset=utf-8'
+        elif re.fullmatch(r'images/[0-9]{3}\.png',rest):
+            content=(packet/'examples.json').read_bytes()
+            if hashlib.sha256(content).hexdigest()!=receipt.get('cases_sha256'):
+                raise ValueError('区域案例与冻结记录不一致')
+            entry=next((r for r in json.loads(content) if r['asset']==rest),None)
+            path=packet/rest
+            checksum=entry['asset_sha256'] if entry else None
+            mime='image/png'
+        else:
+            raise FileNotFoundError('未知区域对照资料')
+    elif prefix=='trial':
+        packet=root/'ar-trial-workbench-01'
+        receipt=read(packet/'summary.json',{})
+        if rest=='index.html':
+            path=packet/'AR三十图标注试用.html'
+            checksum=receipt.get('html_sha256')
+            mime='text/html; charset=utf-8'
+        elif re.fullmatch(r'(images/AR-[0-9]{2}\.jpg|candidates/AR-[0-9]{2}\.png)',rest):
+            content=(packet/'catalog.json').read_bytes()
+            if hashlib.sha256(content).hexdigest()!=receipt.get('catalog_sha256'):
+                raise ValueError('试用样本与冻结清单不一致')
+            kind='image' if rest.startswith('images/') else 'candidate'
+            entry=next((r for r in json.loads(content)['cases'] if r[kind]==rest),None)
+            path=packet/rest
+            checksum=entry[kind+'_sha256'] if entry else None
+            mime='image/jpeg' if kind=='image' else 'image/png'
+        else:
+            raise FileNotFoundError('未登记的试用资料')
+    elif prefix=='hourly':
+        packet=root/'ar-hourly-review-01'
+        receipt=read(packet/'summary.json',{})
+        if rest=='index.html':
+            path=packet/'活动区小时观测核对.html'
+            checksum=receipt.get('html_sha256')
+            mime='text/html; charset=utf-8'
+        elif re.fullmatch(r'images/[0-9]{3}\.png',rest):
+            content=(packet/'cases.json').read_bytes()
+            if hashlib.sha256(content).hexdigest()!=receipt.get('cases_sha256'):
+                raise ValueError('小时观测清单完整性校验失败')
+            entry=next((r for r in json.loads(content) if r['asset']==rest),None)
+            path=packet/rest
+            checksum=entry['asset_sha256'] if entry else None
+            mime='image/png'
+        else:
+            raise FileNotFoundError('未知小时观测资料')
+    elif prefix=='candidate-audit':
+        packet=root/'ar-consensus-guard-01'
+        report=read(packet/'summary.json',{})
+        receipt=read(packet/'gallery-receipt.json',{})
+        if not receipt.get('catalog_sha256') or receipt['catalog_sha256']!=report.get('catalog_sha256'):
+            raise FileNotFoundError('没有可核验的候选复核图册')
+        if rest=='index.html':
+            path=packet/'活动区候选复核.html'
+            checksum=receipt.get('html_sha256')
+            mime='text/html; charset=utf-8'
+        elif re.fullmatch(r'images/[0-9]{3}\.png',rest):
+            contents=(packet/'gallery.json').read_bytes()
+            if hashlib.sha256(contents).hexdigest()!=receipt.get('assets_sha256'):
+                raise ValueError('候选复核清单与记录不一致')
+            entry=next((r for r in json.loads(contents) if r['asset']==rest),None)
+            path=packet/rest
+            checksum=entry['asset_sha256'] if entry else None
+            mime='image/png'
+        else:
+            raise FileNotFoundError('未知候选复核资料')
+    elif filename=='index.html':
+        report=read(packet/'summary.json',{})
+        path=packet/'活动区边界复核.html'
+        checksum=report.get('html_sha256')
+        mime='text/html; charset=utf-8'
+    elif filename=='trajectory.html' and not extra_packet:
+        packet=root/'ar-review-trajectory-01'
+        report=read(packet/'summary.json',{})
+        path=packet/'未匹配磁区逐日核查.html'
+        checksum=report.get('html_sha256')
+        mime='text/html; charset=utf-8'
+    elif re.fullmatch(r'observations/AR\d{5}-\d{8}T\d{6}Z/(magnetogram|signed)\.png',filename):
+        receipt=read(packet/'summary.json',{})
+        catalog=packet/'catalog.json'
+        if not catalog.is_file() or hashlib.sha256(catalog.read_bytes()).hexdigest()!=receipt.get('catalog_sha256'):
+            raise FileNotFoundError('没有可核验的原始观测清单')
+        entry=next((asset for row in read(catalog)['frames'] for asset in row['assets'].values()
+                    if asset['path']==filename),None)
+        path=packet/filename
+        checksum=entry['sha256'] if entry else None
+        mime='image/png'
+    elif not extra_packet and re.fullmatch(r'images/\d{4}-\d+\.png',filename):
+        packet=root/'ar-review-trajectory-01'
+        receipt=read(packet/'summary.json',{})
+        catalog=packet/'groups.json'
+        if not catalog.is_file() or hashlib.sha256(catalog.read_bytes()).hexdigest()!=receipt.get('groups_sha256'):
+            raise FileNotFoundError('没有可核验的逐日观测清单')
+        entry=next((r for group in read(catalog) for r in group['records'] if r['asset']==filename),None)
+        path=packet/filename
+        checksum=entry['asset_sha256'] if entry else None
+        mime='image/png'
+    else:
+        raise FileNotFoundError('未知边界复核资料')
+    if not checksum or not path.resolve().is_relative_to(packet.resolve()):
+        raise FileNotFoundError('未知边界复核资料')
+    raw=path.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=checksum:
+        raise ValueError('展示资料与冻结清单不一致')
+    return raw,mime
 
 
 def artifact_paths(folder):
@@ -63,6 +216,58 @@ def artifact_paths(folder):
         ('recognition-protocol','12项独立评价冻结协议',folder/'recognition-evaluation-protocol.json','模型、数据、指标与代码哈希；保留确认时的原始版本'),
         ('recognition-test-results','AR/CH首次独立测试报告',folder/'reports/recognition-20261116/REPORT.md','12项冻结评价、三种子、配对区间与限制'),
         ('recognition-test-metrics','逐模型独立测试数据',folder/'reports/recognition-20261116/model-metrics.csv','真实首次测试结果，可下载CSV'),
+        ('ar-protected-merge','AR 保护合并开发对照',folder.parent/'recognition-improvement-20261118/ar-protected-merge-01/summary.json','原模型、直接连接和保护合并的区域结果'),
+        ('ar-grouped-data','AR 样本量研究协议',folder.parent/'recognition-improvement-20261118/ar-grouped-data-01/training-protocol.json','三个分组的共同初始化与固定更新预算'),
+        ('ar-grouped-data-bf16','AR 样本量 BF16 研究协议',folder.parent/'recognition-improvement-20261118/ar-grouped-data-bf16-01/training-protocol.json','三组沿用冻结样本，统一以 BF16 重跑'),
+        ('ar-development-extent','AR 范围补全候选与复核',folder.parent/'recognition-improvement-20261118/ar-seeded-extent-01/development-candidate-lock.json','开发集三组权重复核及尚待通过的发布门槛'),
+        ('ar-missed-field','AR 完全漏检的实测磁场对照',folder.parent/'recognition-improvement-20261118/ar-missed-field-audit-02/summary.json','按大小和日面位置配对比较漏检、已匹配参考和未匹配候选'),
+        ('ar-weak-contrast','AR 弱对比增强推理对照',folder.parent/'recognition-improvement-20261118/ar-weak-contrast-replay-03/s42/summary.json','两种增强强度及双方案支持的补检，保留逐图匹配记录'),
+        ('ar-weak-contrast-replication','AR 弱对比增强复验',folder.parent/'recognition-improvement-20261118/ar-weak-contrast-replay-03/paired-closeout.json','三个权重在同一开发集复验，含配对区间与下一步'),
+        ('ar-weak-contrast-quiet','AR 宁静期候选筛查',folder.parent/'recognition-improvement-20261118/ar-weak-contrast-replay-03/quiet/summary.json','27 张历史筛查图的候选出报，待独立无目标核验'),
+        ('ar-dual-view-guard','AR 原图与增强图的候选对照',folder.parent/'recognition-improvement-20261118/ar-dual-view-guard-01/summary.json','逐方案比较正确匹配、漏检和人工复核工作量'),
+        ('ar-enhanced-error-audit','AR 增强图候选错误分类',folder.parent/'recognition-improvement-20261118/ar-dual-view-guard-01/error-audit/summary.json','逐像素区分无人工重合、轮廓不够和范围外溢'),
+        ('ar-dual-view-extent','AR 双视图轮廓补全对照',folder.parent/'recognition-improvement-20261118/ar-dual-view-extent-01/summary.json','限制候选各自扩展，对比增强图与两种输入共同支持'),
+        ('ar-weak-view-finetune','AR 弱对比训练配对结果',folder.parent/'recognition-improvement-20261118/ar-weak-view-finetune-01/summary.json','同一起点和轮廓损失，对比是否加入弱对比输入'),
+        ('ar-roi-refine','AR 局部轮廓模型整图复算',folder.parent/'recognition-improvement-20261118/ar-roi-refine-01/summary.json','按同一批开发图比较两种局部输入、保留和找回的区域'),
+        ('ar-roi-growth','AR 局部增补模型结果',folder.parent/'recognition-improvement-20261118/ar-roi-growth-01/summary.json','原候选像素保留，单独核对新增范围带来的匹配和损失'),
+        ('ar-three-view-selection','AR 三权重候选筛选',folder.parent/'recognition-improvement-20261118/ar-three-view-selection-01/summary.json','在原开发集复算三个权重的候选形状和复核负担'),
+        ('ar-three-view-anchor','AR 保留主权重与交叉补检',folder.parent/'recognition-improvement-20261118/ar-three-view-anchor-01/summary.json','仅替换有共识的轮廓，比较是否加入独立补检候选'),
+        ('ar-three-view-balance','AR 补检与未匹配候选对照',folder.parent/'recognition-improvement-20261118/ar-three-view-balance-01/summary.json','复核阈值只用原训练样本标定，保留需另查的原图候选'),
+        ('ar-three-view-observation-review','AR 新增候选独立观测复核',folder.parent/'recognition-improvement-20261118/ar-three-view-observations-02/summary.json','分别统计已有匹配对照和待复核候选的相邻磁图、连续谱及通报证据'),
+        ('ar-three-view-evidence-policy','AR 早于候选时刻的观测筛查',folder.parent/'recognition-improvement-20261118/ar-three-view-evidence-policy-01/summary.json','复算自动匹配、漏检和人工复核数量，避免使用未来观测筛选候选'),
+        ('ar-three-view-continuum','AR 同刻连续谱局部对照',folder.parent/'recognition-improvement-20261118/ar-three-view-continuum-01/summary.json','以候选形状和邻近背景比较局部亮度及磁场空间对应'),
+        ('ar-three-view-sharp','AR 同刻 SHARP 活动区补丁对照',folder.parent/'recognition-improvement-20261118/ar-three-view-sharp-01/summary.json','记录配准的官方跟踪补丁覆盖及资料缺失'),
+        ('ar-three-view-patch-review','AR 同一跟踪补丁的候选复核',folder.parent/'recognition-improvement-20261118/ar-three-view-patch-duplicates-01/summary.json','对照同一补丁所覆盖的候选，统计转入复核的数量及自动匹配'),
+        ('ar-hard-background-evidence','AR 弱小活动区与难背景观测记录',folder.parent/'recognition-improvement-20261118/ar-hard-background-evidence-01/cases.json','逐候选保存同刻磁场、连续谱和相邻观测证据'),
+        ('ar-hard-background-extent','AR 小活动区漏检原因与范围诊断',folder.parent/'recognition-improvement-20261118/ar-hard-background-extent-01/summary.json','区分完全漏检与轮廓过宽，核对原模型分数可提供的范围'),
+        ('ar-small-extent-training','AR 小活动区轮廓训练对照',folder.parent/'recognition-improvement-20261118/ar-small-extent-training-01/summary.json','同一训练图、起始权重和更新次数，比较小活动区轮廓约束'),
+        ('ar-small-extent-guard','AR 小活动区轮廓安全替换',folder.parent/'recognition-improvement-20261118/ar-small-extent-guard-01/summary.json','在留出图确定规则，逐图记录找回、损失和未匹配候选'),
+        ('ar-small-extent-guard-review','AR 小活动区轮廓替换逐处复核',folder.parent/'recognition-improvement-20261118/ar-small-extent-guard-review-01/rows.json','记录变动区域的两项像素覆盖率和失配原因'),
+        ('ar-candidate-field-evidence','AR 候选物理磁场证据清单',folder.parent/'recognition-improvement-20261118/ar-candidate-field-evidence-01/summary.json','记录配准磁场覆盖和可确认的日面外候选'),
+        ('ar-candidate-field-policy','AR 物理磁场和人工复核对照',folder.parent/'recognition-improvement-20261118/ar-candidate-field-policy-01/summary.json','以相同候选比较匹配排序及实际复核负担'),
+        ('ar-local-fragments','AR 局部碎片连接对照',folder.parent/'recognition-improvement-20261118/ar-local-fragment-replay-01/summary.json','距离、模型分数和配准磁场三组比较'),
+        ('ar-fragment-transfer','AR 碎片合并复核',folder.parent/'recognition-improvement-20261118/ar-fragment-transfer-01/summary.json','96 张留出、72 张迁移检查和 276 张开发图'),
+        ('ar-fragment-replications','AR 碎片合并跨种子复验',folder.parent/'recognition-improvement-20261118/ar-fragment-replications-01/summary.json','固定初始权重与训练预算，比较两个额外种子'),
+        ('ar-fragment-stability','AR 三种子逐区域稳定性',folder.parent/'recognition-improvement-20261118/ar-fragment-stability-01/summary.json','同一人工区域在不同运行中是否反复漏检，以及按日期块估计的区间'),
+        ('ar-fragment-native','AR 原尺寸候选导出清单',folder.parent/'recognition-improvement-20261118/ar-fragment-candidate-01/masks.json','276 张原生像素候选编号掩膜及文件指纹'),
+        ('ar-prior-day-replay','AR 前日磁图补检对照',folder.parent/'recognition-improvement-20261118/ar-prior-day-replay-01/summary.json','核对太阳自转投影和同位置磁场复现能否找回当天的漏检'),
+        ('ar-training-input-domain','AR 训练与推理灰度一致性对照',folder.parent/'recognition-improvement-20261118/ar-input-domain-pair-01/summary.json','仅改变训练灰度映射，比较同一批磁图和更新预算'),
+        ('ar-safe-island-pairing','AR 分离图块归组对照',folder.parent/'recognition-improvement-20261118/ar-safe-island-pairing-01/summary.json','在训练图拟合规则，核对开发图找回及错并'),
+        ('ar-grouping-capacity','AR 现有像素归组潜力',folder.parent/'recognition-improvement-20261118/ar-grouping-capacity-01/summary.json','在人工参考辅助下核对现有像素还能恢复多少处'),
+        ('ar-piece-coverage-train','AR 逐磁斑覆盖训练对照',folder.parent/'recognition-improvement-20261118/ar-piece-coverage-train-03/summary.json','在同一训练图和更新预算下，核对逐块监督能否恢复更多真实区域'),
+        ('ar-persistent-training-coverage','AR 持续漏检与训练样本分布',folder.parent/'recognition-improvement-20261118/ar-persistent-training-coverage-01/summary.json','逐区域核对小、弱、边缘样本在现有训练中的数量'),
+        ('ar-polarity-replay','AR 亮暗对调推理对照',folder.parent/'recognition-improvement-20261118/ar-polarity-equivariance-01/summary.json','固定权重对照原图和日面内亮暗对调，核对每处结果'),
+        ('ar-polarity-training','AR 成对亮暗训练对照',folder.parent/'recognition-improvement-20261118/ar-polarity-pair-train-01/summary.json','保持训练图和更新预算，检验原始磁图上的识别和跨表达稳定性'),
+        ('ar-novel-noaa-cohort','AR 弱场难例等量样本清单',folder.parent/'recognition-improvement-20261118/ar-novel-noaa-cohort-01/summary.json','老训练集内25个新进入微调的弱场区域及配对对照'),
+        ('ar-novel-noaa-training','AR 弱场难例实际训练对照',folder.parent/'recognition-improvement-20261118/ar-novel-noaa-train-01/summary.json','同预算比较普通新样本与新增弱场难例'),
+        ('ar-reference-review','AR 独立边界复核资料状态',folder.parent/'recognition-improvement-20261118/ar-reference-review-packet-01/summary.json','35张归档观测对应21个候选编号，待独立确认轮廓'),
+        ('ar-fresh-weak-campaign','AR 2026 弱场补采与边界复核',folder.parent/'recognition-improvement-20261118/ar-fresh-weak-campaign-01/summary.json','从封存日期之外采集实测磁图，按弱场、小区域、近边缘分别计数'),
+        ('ar-fresh-compact-cores','AR 2026 紧凑弱磁核双时刻核查',folder.parent/'recognition-improvement-20261118/ar-fresh-compact-cores-01/summary.json','核对两帧磁核的符号和投影重合，记录待审区域'),
+        ('ar-unlabelled-core-probe','AR 新观测的显示映射对照',folder.parent/'recognition-improvement-20261118/ar-unlabelled-core-probe-01/summary.json','比较两种显示映射能否覆盖实测磁核，供训练前排查'),
+        ('ar-candidate-review-srs','AR 低分候选通报位置复核',folder.parent/'recognition-improvement-20261118/ar-candidate-review-srs-01/summary.json','逐个核对较早通报和事后通报，保留未能核验的候选'),
+        ('ar-protected-candidate-audit','AR 强保护方案未匹配原因',folder.parent/'recognition-improvement-20261118/ar-protected-candidate-audit-01/summary.json','逐候选区分无重叠、碎片和过宽覆盖'),
+        ('ar-human-trial-template','AR 30 图人工试用记录表',folder.parent/'recognition-improvement-20261118/next-stage-20261126/ar-human-trial.csv','固定图像和操作顺序，用于实际纯人工与候选修订计时'),
+        ('ar-human-trial-state','AR 30 图人工试用状态',folder.parent/'recognition-improvement-20261118/next-stage-20261126/ar-human-trial-status.json','区分未计时、已有计时和待复核质量'),
     ]
     if active:
         definitions.extend([
@@ -152,7 +357,7 @@ def localization_report(output):
 
 
 def summary(root, *, output=None):
-    from .model_study import summary as study_summary
+    from .model_study import ar_research_summary, summary as study_summary
     root = Path(root)
     try:
         folder = experiment_folder(root, output)
@@ -250,6 +455,7 @@ def summary(root, *, output=None):
             **counts,'closeout':closeout,'evaluation_protocol':read(folder/'recognition-evaluation-protocol.json'),'test_evaluation':test_state,
             'test_results':read(folder/'test-results.json'),'localization_audit':localization_report(folder.parent),
             'improvement_study':study_summary(folder.parent),
+            'ar_research':ar_research_summary(folder.parent),
             'progress': live_progress,
             'resources': protocol['resources'], 'forecast': forecast, 'gates': audit.get('gates', {}),
             'forecast_revision': forecast_folder.name if forecast_folder != folder else 'v1',

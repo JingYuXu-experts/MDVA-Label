@@ -1,12 +1,12 @@
 {
   "state": "paused",
   "objective": "可靠稳定的自动识别和活动范围输出。人工范围至少75%覆盖，尽量找全，未标高疑似须物理与其他观测双复核、单独标记，控制乱报漏报。争取区域查准和检出均达80%，结合已识别活动区研究空间天气事件预报。",
-  "updated_utc": "2026-11-19T16:20:20.597037+00:00",
+  "updated_utc": "2026-11-26T11:53:02.736483+00:00",
   "handoff": "docs/SCSS模型性能研究-20轮复核与25轮收敛-20261118.md",
-  "latest_progress": "27张通过SRS双报告与HMI质量核验的宁静窗口中，仅1张有候选，共2处，分别偏正、负极性。前后6小时资料未通过质量或几何核验，暂不判定真伪。171张开发对照中，若硬滤单极候选，参考匹配占比由45.40%升至73.49%，也会丢掉6个原有匹配，检出由61.37%降至60.09%。部署权重与规则保持原样。18项相关测试通过。",
+  "latest_progress": "AR 固定276图，两组各8轮均新增15个参考匹配，加权组新增475个未匹配候选，停止扩种子。CH配准24图补检没有新增匹配。FL原始与台站灰度各4轮，匹配0升至17，未匹配372升至2370，全部未通过推进门槛。宁静期两处磁场结构在相邻时刻有支持，连续谱定位仍未核验。GOES两窗口均有M2.4和M1.1且分钟有缺口。网页批量复核、掩膜导出及历史回放通过。全量1203通过，18个旧桌面GUI用例默认跳过。",
   "quality_improvement_proven": false,
   "event_forecast_operational": false,
-  "next_action": "恢复后优先查宁静窗口唯一有候选的2020-05-22观测，用通过质量的相邻时刻和同刻连续谱复核相邻异极性结构。只有足够证据才判断假警或疑似活动。评估按邻接核对能否保留已有匹配。GOES两个实时窗口最早北京时间11月20日13:09与16:53回查。",
+  "next_action": "保留 AR-A0-s42。下一轮先对照已有候选的局部范围修正与无新增范围基线，重点复核覆盖不足和碎片，不重复扩大独立图块候选。补充适配输入和独立人工标注后冻结新盲测。",
   "training_restarted": false,
   "localization_report": "out\\model-localization\\20261116-02\\summary.json",
   "training_scope": "AR proposal/refiner and disk-wide forecast development baselines only",
@@ -781,6 +781,10 @@
     "ar_quiet_window_positive_controls": {
       "report": "out/recognition-improvement-20261118/ar-quiet-window-positive-controls-01/summary.json",
       "sha256": "9b94ff2a6a10b991c35f4d9c0025e7bf92b93e444efa35108d794461ff51395b"
+    },
+    "recognition_next_stage_20261126": {
+      "report": "out/recognition-improvement-20261118/next-stage-20261126/implementation.json",
+      "sha256": "520e312ebba64f926f6432c26980b6a3c4ad557f20d3e5e35128f0530cab1038"
     }
   },
   "forecast_development_improvement": true,
@@ -789,7 +793,7 @@
     "state": "completed",
     "pid": null,
     "used_gpu": true,
-    "scope": "Quiet-window AR inference and positive controls only; no new training, formal test or deployment"
+    "scope": "AR seed17 two fixed 8-epoch arms; FL seed17 two fixed 4-epoch arms; no new blind test or release"
   },
   "physical_ranker_pilot_passed_on_main_development": true,
   "external_development_gain": true,

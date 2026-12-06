@@ -24,6 +24,10 @@ def template(cases,destination):
 
 def analyze(source):
     with Path(source).open(encoding='utf-8-sig',newline='') as stream:rows=list(csv.DictReader(stream))
+    return analyze_rows(rows,source,expected=60)
+
+
+def analyze_rows(rows,source,expected):
     ids=[r['case_id'] for r in rows]
     if len(set(ids))!=len(ids):raise ValueError('试用图像重复')
     complete=[]
@@ -49,15 +53,64 @@ def analyze(source):
             median_time_reduction=1-assisted/manual,
             mean_quality_difference=statistics.mean(r['assisted_quality_dice']-r['manual_quality_dice'] for r in complete),
             severe_misses_difference=sum(r['assisted_severe_misses']-r['manual_severe_misses'] for r in complete))
-    if len(complete)==len(rows) and len(rows)==60:
+    if len(complete)==len(rows)==expected:
         result['state']='measurements_complete_awaiting_quality_review'
         result['engineering_goal_met_by_submitted_values']=(result['median_time_reduction']>=.2
             and result['mean_quality_difference']>=0 and result['severe_misses_difference']<=0)
     return result
 
 
+AR_FIXED_FIELDS = ('sample_id','uri','difficulty','first_method')
+AR_VALUES = {'manual_seconds':'manual_seconds','assisted_seconds':'assisted_seconds',
+             'manual_quality_dice':'final_manual_quality','assisted_quality_dice':'final_assisted_quality',
+             'manual_severe_misses':'serious_miss_manual','assisted_severe_misses':'serious_miss_assisted'}
+
+
+def analyze_ar(source,protocol,reference):
+    """Use the fixed AR-only 30-image worksheet without modifying the original or inferring scores."""
+    plan = json.loads(Path(protocol).read_text(encoding='utf-8'))
+    if digest(reference)!=plan['csv_hash'] or plan['rows']!=30:
+        raise ValueError('AR 试用清单身份改变')
+    with Path(reference).open(encoding='utf-8-sig',newline='') as stream:
+        frozen = list(csv.DictReader(stream))
+    with Path(source).open(encoding='utf-8-sig',newline='') as stream:
+        proposed = list(csv.DictReader(stream))
+    if len(frozen)!=30 or len(proposed)!=30:
+        raise ValueError('AR 试用保持已登记的30张图')
+    allowed = {row['sample_id']:{key:row[key] for key in AR_FIXED_FIELDS} for row in frozen}
+    seen, rows, missing_operator = set(), [], []
+    for row in proposed:
+        identifier = row['sample_id']
+        if (identifier in seen or identifier not in allowed
+                or {key:row[key] for key in AR_FIXED_FIELDS}!=allowed[identifier]):
+            raise ValueError('图像、难度或试用顺序与冻结清单不同')
+        seen.add(identifier)
+        if row['first_method'] not in ('manual','assisted'):
+            raise ValueError('试用顺序未登记')
+        operator = row.get('operator_id','').strip()
+        values = {target:row.get(field,'') for target,field in AR_VALUES.items()}
+        if all(value.strip() for value in values.values()) and not operator:
+            missing_operator.append(identifier)
+        rows.append({'case_id':identifier,'category':'AR','uri':row['uri'],
+                     'operator_id':operator,'order':row['first_method']+'_first',**values})
+    result = analyze_rows(rows,source,expected=30)
+    if result['completed_pairs']==0:
+        result['single_operator'] = None
+    result.update(trial='AR-30',protocol_sha256=digest(protocol),frozen_template_sha256=digest(reference),
+                  submissions_missing_operator=missing_operator)
+    return result
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--input',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
-    p.add_argument('--template',action='store_true');a=p.parse_args()
-    if a.template:template(a.input,a.output)
-    else:atomic_json(a.output,analyze(a.input))
+    p.add_argument('--template',action='store_true')
+    p.add_argument('--ar-protocol',type=Path)
+    p.add_argument('--frozen-template',type=Path)
+    a=p.parse_args()
+    if bool(a.ar_protocol)!=bool(a.frozen_template) or (a.template and a.ar_protocol):
+        p.error('AR 30图分析须同时指定 --ar-protocol 和 --frozen-template')
+    if a.template:
+        template(a.input,a.output)
+    else:
+        result = analyze_ar(a.input,a.ar_protocol,a.frozen_template) if a.ar_protocol else analyze(a.input)
+        atomic_json(a.output,result)

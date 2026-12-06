@@ -33,7 +33,7 @@ def utc(value):
     return stamp.astimezone(timezone.utc)
 
 
-def parse_srs(raw, expected_day):
+def parse_srs(raw, expected_day, *, retain_beyond_limb=False):
     text = raw.decode('ascii').replace('\r\n', '\n')
     matches = ISSUED.findall(text)
     if len(matches) != 1 or 'Joint USAF/NOAA Solar Region Summary' not in text:
@@ -72,7 +72,9 @@ def parse_srs(raw, expected_day):
         if section is None or line == 'None' or not line[:1].isdigit():
             continue
         match = POSITION.match(line)
-        if not match or int(match[3]) > 90 or int(match[5]) > 90:
+        # The daily bulletin can carry a numbered region beyond the limb.
+        # Retain it for inventory only; the existing on-disk geometry path stays strict.
+        if not match or int(match[3]) > 90 or int(match[5]) > (99 if retain_beyond_limb else 90):
             raise ValueError('可见活动区位置格式无法核对')
         number, ns, lat, ew, lon = match.groups()
         active.append({
@@ -105,7 +107,7 @@ def classify(report, sample, observation):
     return 'unique_visible_number_in_prior_report', options[0]
 
 
-def fetch(day, cache):
+def fetch(day, cache, *, retain_beyond_limb=False):
     filename = day.strftime('%Y%m%dSRS.txt')
     url = f'{ARCHIVE}/{day:%Y/%m}/{filename}'
     path = cache / filename
@@ -121,11 +123,11 @@ def fetch(day, cache):
             raw = response.read(128 * 1024 + 1)
         if len(raw) > 128 * 1024:
             raise ValueError('SRS归档异常大小')
-        parse_srs(raw, day)
+        parse_srs(raw, day, retain_beyond_limb=retain_beyond_limb)
         sha = hashlib.sha256(raw).hexdigest()
         commit(path, lambda stream: stream.write(raw))
         atomic_json(meta, {'url': url, 'sha256': sha, 'download_utc': now(), 'bytes': len(raw)})
-    return parse_srs(raw, day), digest(path)
+    return parse_srs(raw, day, retain_beyond_limb=retain_beyond_limb), digest(path)
 
 
 def run(dataset, joined, output):

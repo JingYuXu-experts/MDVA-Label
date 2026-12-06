@@ -42,12 +42,17 @@ def _json_lines(path):
             if line.strip():yield json.loads(line)
 
 
+def _file_stamp(path):
+    current = path.stat()
+    return current.st_mtime_ns, current.st_size, current.st_ino
+
+
 def input_identity(exp, image_hash, pixel_hashes):
     dataset=Path(models.read(exp/'protocol.json')['dataset'])
     rows=dataset/'segmentation-ready.jsonl'
     sources=dataset/'source-files.jsonl'
     tested=models.read(exp/'recognition-test-state.json',{}).get('state')=='completed'
-    blocked,pixels,known=_index(rows,sources,rows.stat().st_mtime_ns,sources.stat().st_mtime_ns,tested)
+    blocked,pixels,known=_index(rows,sources,_file_stamp(rows),_file_stamp(sources),tested)
     if image_hash in blocked or pixel_hashes & pixels:
         raise ValueError('图片与封存的测试/校准样本相同，不能通过上传或重编码绕过')
     return known.get(image_hash,{})

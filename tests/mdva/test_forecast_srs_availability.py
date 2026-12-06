@@ -36,3 +36,12 @@ def test_future_report_and_corrected_archive_are_not_eligible():
     )
     with pytest.raises(ValueError):
         parse_srs(REPORT, date(2021, 12, 31))
+
+
+def test_inventory_retains_beyond_limb_notice_without_relaxing_geometry_default():
+    bulletin = REPORT.replace(b'N12W22',b'N12W92')
+    day = date(2022,1,1)
+    with pytest.raises(ValueError):
+        parse_srs(bulletin,day)
+    parsed = parse_srs(bulletin,day,retain_beyond_limb=True)
+    assert parsed['visible_regions'][0]['longitude_west_deg']==92

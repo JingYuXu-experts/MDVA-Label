@@ -112,8 +112,35 @@ def catalog(hub, project):
     }
 
 
+def observation_type(uri, *, instrument=None, category=None):
+    """Library grouping only; inference eligibility is checked independently."""
+    if category in ("AR", "CH", "FL"):
+        return category
+    if instrument:
+        if instrument in INSTRUMENT_CHANNELS:
+            return INSTRUMENT_CHANNELS[instrument]
+        if str(instrument).upper() in ("HALPHA", "H-ALPHA", "HΑ"):
+            return "FL"
+    path = Path(uri)
+    for code in ("AR", "CH", "FL"):
+        if code.lower()+"_image" in {part.lower() for part in path.parts[:-1]}:
+            return code
+    name = path.name.lower()
+    if name.startswith("hmi.m_") and ".magnetogram." in name:
+        return "AR"
+    if name.startswith("aia") and re.search(r"[_-]0?193[._-]", name):
+        return "CH"
+    if re.search(r"(?:^|[_-])(?:halph|halpha|h-alpha)[_.-]", name):
+        return "FL"
+    return "other"
+
+
 def public_photo(photo):
-    return {k: v for k, v in photo.items() if k not in ("uri", "pixel_hashes")}
+    return {k: v for k, v in photo.items() if k not in ("uri", "pixel_hashes")} | {
+        "observation_type": photo.get("observation_type") or observation_type(
+            photo.get("reference_uri") or photo["name"], instrument=photo.get("instrument"), category=photo.get("category")
+        )
+    }
 
 
 @lru_cache(maxsize=12)
@@ -142,12 +169,16 @@ def source_index(hub, project, *, refresh=False):
     return members
 
 
-def existing_images(hub, project, search, page, *, refresh=False, ids_only=False):
+def existing_images(hub, project, search, page, *, refresh=False, ids_only=False, kind=""):
     members = source_index(hub, project, refresh=refresh)
     query = search.strip().casefold()
-    matches = [
-        (key, Path(uri).name) for key, uri in members.items() if query in Path(uri).name.casefold()
-    ]
+    if kind not in ("", "AR", "CH", "FL", "other"):
+        raise ValueError("未知图像类型")
+    matches = []
+    for key, uri in members.items():
+        name = Path(uri).name
+        if query in name.casefold() and (not kind or observation_type(uri) == kind):
+            matches.append((key, name))
     if ids_only:
         return {"ids": [key for key, _ in matches]}
     start = max(0, page - 1) * 60
@@ -204,8 +235,10 @@ def import_sources(hub, project, identifiers):
 
 def import_photo(hub, project, params):
     ds, folder = location(hub, project)
+    source_kind = None
     if params.get("source_id"):
         path = source_path(hub, project, params["source_id"])
+        source_kind = observation_type(path)
         if path.stat().st_size > MAX_BYTES:
             raise ValueError("图像不得超过4MiB")
         mime = "png" if path.suffix.lower() == ".png" else "jpeg"
@@ -255,6 +288,7 @@ def import_photo(hub, project, params):
             "width": width,
             "height": height,
             "category": channel,
+            "observation_type": observation_type(known.get("uri") or name, instrument=known.get("instrument"), category=known.get("category")) if known or not source_kind else source_kind,
             "observed_utc": known.get("time_utc"),
             "instrument": known.get("instrument"),
             "reference_uri": known.get("uri"),
@@ -768,7 +802,11 @@ def archive(hub, project, identifier, only=""):
             entry = {**r, "name": photo["name"]}
             if r["state"] == "completed":
                 job, idx = r["job"], r["index"]
-                value = models.result(hub, hub.out_dir, job, idx, include_review=False)
+                value = models.result(hub, hub.out_dir, job, idx)
+                entry["model"] = value["model"]
+                entry["self_check"] = value.get("self_check")
+                entry["physical_review"] = value.get("physical_review")
+                entry["automatic_evidence"] = value.get("automatic_evidence")
                 mask, _ = models.asset(hub, hub.out_dir, job, value["mask_id"])
                 image, mime = original(hub, hub.out_dir, job, idx)
                 prefix = f"{i:04d}/"

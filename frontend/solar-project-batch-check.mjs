@@ -106,7 +106,9 @@ try {
   await page.locator('.timeline').nth(1).waitFor({ timeout: 120000 })
   await page.reload()
   await page.locator('.row-list button').first().click()
-  await page.getByRole('heading', { name: '事件试算' }).waitFor()
+  await page.getByRole('heading', { name: '历史观测回放' }).waitFor()
+  await page.getByText(/回放窗口/).waitFor()
+  await page.getByText('AR-A0-s42 · 模型候选', { exact: true }).waitFor()
   const region = page.locator('.regions button').first()
   await region.click()
   assert.equal(await region.getAttribute('aria-pressed'), 'true')
@@ -128,13 +130,21 @@ try {
   if (screenshot) await page.screenshot({ path: screenshot })
   await submit('coronal-hole', 'CH', 1)
   assert.match(await page.locator('.row-list button').first().innerText(), new RegExp(path.basename(ch)))
+  await page.locator('.row-list button').first().click()
+  await page.getByText('CH-C2-s2026 · 模型候选', { exact: true }).waitFor()
+  const reviewedArchive = path.basename(ch) === 'AIA20130821_0300_0193.jpg'
+  if (reviewedArchive) {
+    await page.getByRole('img', { name: '高度疑似冕洞', exact: true }).waitFor()
+    await page.getByText('高度疑似冕洞', { exact: true }).waitFor()
+    if (screenshot) await page.screenshot({path:path.join(path.dirname(screenshot),'ch-evidence.png')})
+  }
   await page.goto(base + '/recognize')
   await page.getByRole('heading', { name: '图片自动识别', exact: true }).waitFor()
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({
     photos:files.length, submittedHmi:2, submittedAia:1, manualChannel:!!unknown,
     switchedTargets:true, utcRange:true, emptyDisabled:true, cancelled:true, pairedForecasts:2,
-    ctrlSelect:true, explicitCpu:true, reload:true, zip:true, mobile:true, errors,
+    ctrlSelect:true, explicitCpu:true, reload:true, zip:true, mobile:true, reviewedArchive, errors,
   }))
 } finally {
   await browser.close()
